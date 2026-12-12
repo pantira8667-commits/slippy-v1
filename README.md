@@ -1,155 +1,155 @@
 # Slippy V.1
 
-ระบบต้นแบบสำหรับรับรูปสลิปโอนเงินจาก LINE OA ใช้ n8n ประสานการตรวจสอบ webhook, OCR/LLM และ Google Sheets เพื่อช่วยจำแนกและจัดเก็บข้อมูลจากสลิป
+A prototype workflow for receiving bank transfer slip images through LINE OA. It uses n8n to coordinate webhook verification, OCR/LLM processing, and Google Sheets storage to help classify and record information extracted from slips.
 
-> **ขอบเขตสำคัญ:** Slippy อ่านและจำแนกข้อมูลจากภาพเท่านั้น ไม่ได้ตรวจสอบกับธนาคารหรือยืนยันว่าเงินเข้าบัญชีจริง ผลจาก OCR/LLM จึงไม่ใช่หลักฐานยืนยันการชำระเงิน
+> **Important scope:** Slippy reads and classifies information from images only. It does not check with a bank or confirm that funds have actually reached an account. OCR/LLM output is not proof of payment.
 
 ## 1. Project Overview
 
-Slippy V.1 เป็น workflow automation ที่ออกแบบให้ผู้ใช้ส่งภาพผ่าน LINE OA แล้วระบบรับภาพ ตรวจลายเซ็นของ LINE ส่งภาพไปอ่านด้วย Typhoon OCR และใช้ LLM จัดข้อมูลให้อยู่ในรูป JSON ก่อนบันทึกลง Google Sheets พร้อมแจ้งสถานะกลับผ่าน LINE
+Slippy V.1 is a workflow automation project designed to receive images sent through LINE OA, validate the incoming image event, send the image to Typhoon OCR, and use an LLM to structure the extracted information as JSON. It then records the result in Google Sheets and sends a status message through LINE.
 
-โครงการนี้แสดงการเชื่อมต่อบริการหลายส่วนด้วย n8n และการจัดการข้อมูลจากข้อความและภาพแบบเป็นลำดับ Workflow ที่เผยแพร่ใน repository ตั้งเป็น **inactive** และยังไม่ได้ยืนยันการทำงานครบวงจรใน runtime
+This project demonstrates how n8n can connect multiple services and process text and image data in sequence. The workflow published in this repository is **inactive**, and its complete end-to-end behavior has not been confirmed in a runtime environment.
 
 ## 2. Problem Statement
 
-การตรวจสลิปและคัดลอกข้อมูลลงตารางด้วยมือมีขั้นตอนซ้ำ เช่น เปิดภาพ อ่านจำนวนเงิน/เวลา/ชื่อผู้โอน แล้วบันทึกข้อมูลและตอบกลับผู้ส่ง อีกทั้งภาพที่ไม่ชัดหรือไม่ใช่สลิปอาจทำให้การบันทึกผิดพลาด
+Manually reviewing slips and copying their details into a spreadsheet involves repetitive steps: opening an image, reading the amount, time, and sender name, recording the information, and replying to the sender. Unclear images or images that are not slips can also lead to incorrect records.
 
-Slippy จึงนำงานรับภาพ อ่านและจัดรูปข้อมูล ตรวจ event ซ้ำ และบันทึกผลมารวมเป็น workflow เดียว โดยให้โมเดลคืน `null` เมื่อข้อมูลอ่านไม่ได้และให้ผลการจำแนกที่ไม่ใช่สลิปแยกออกจากเส้นทางบันทึก อย่างไรก็ตาม workflow ปัจจุบันยังไม่มีคิวตรวจมือสำหรับข้อมูลไม่ชัด
+Slippy brings image intake, extraction and structuring, duplicate event checks, and result logging into one workflow. The model is instructed to return `null` when information cannot be read and to route non-slip classifications away from the save path. However, the current workflow does not include a manual review queue for unclear data.
 
 ## 3. Key Features
 
-- รับ LINE webhook แบบ POST พร้อม raw request body
-- ตรวจ `X-Line-Signature` ด้วย HMAC-SHA256 และเปรียบเทียบค่าแบบ constant-time ก่อนยอมรับ event
-- คัด event รูปภาพ ดาวน์โหลดเนื้อหาภาพจาก LINE และกำหนดชื่อไฟล์ตาม MIME type JPEG/PNG ที่พบ
-- ส่งภาพให้ Typhoon OCR แล้วส่งข้อความ OCR ให้ LLM จำแนกและจัดข้อมูลการโอนเป็น JSON
-- ขอให้ LLM คืน `null` สำหรับข้อมูลที่ขาดหรือไม่ชัด และไม่สร้างข้อมูลขึ้นเอง
-- รองรับการประมวลผลชุดภาพด้วย `image_set_id`, `image_index` และ `image_total`
-- ตรวจ `message_id` กับแท็บ `Transactions` ก่อนบันทึกรายการ
-- บันทึกรายการลง `Transactions` ผ่าน Google Sheets REST API และบันทึกผล `SAVED`/`INVALID` ลง `ProcessingLog`
-- ใช้ JavaScript `Map` และ `Set` รวมสถานะภาพในชุดและคำนวณจำนวนที่บันทึก/ไม่ผ่าน
-- ส่งข้อความรับภาพ แจ้งกรณีไม่ใช่สลิป และสรุปผลการบันทึกผ่าน LINE ตามเส้นทางใน workflow
+- Receives LINE webhooks as POST requests with the raw request body
+- Validates `X-Line-Signature` using HMAC-SHA256 and a constant-time comparison before accepting an event
+- Filters image events, downloads image content from LINE, and assigns filenames based on the detected JPEG/PNG MIME type
+- Sends images to Typhoon OCR, then sends the OCR text to an LLM to classify and structure transfer details as JSON
+- Instructs the LLM to return `null` for missing or unclear information and not to invent values
+- Supports processing image batches with `image_set_id`, `image_index`, and `image_total`
+- Checks `message_id` against the `Transactions` tab before recording an entry
+- Appends entries to `Transactions` through the Google Sheets REST API and records `SAVED`/`INVALID` results in `ProcessingLog`
+- Uses JavaScript `Map` and `Set` to aggregate image batch state and calculate saved/unsuccessful counts
+- Sends image acknowledgements, non-slip notifications, and save summaries through LINE according to the workflow paths
 
 ## 4. Tech Stack
 
-| เทคโนโลยี | หน้าที่ |
+| Technology | Purpose |
 |---|---|
-| LINE Messaging API | รับ event, ดาวน์โหลดภาพ และส่งข้อความตอบกลับหรือ push message |
-| n8n | ประสานลำดับงาน webhook, HTTP requests, เงื่อนไข, loop, Code nodes และการเชื่อมต่อ Google Sheets |
-| Docker Compose | รัน n8n เป็น service พร้อม persistent volume สำหรับข้อมูล n8n |
-| Node.js / JavaScript | ตรวจ HMAC, แปลง event, parse JSON และติดตามกลุ่มภาพด้วย `Map`/`Set` |
-| Typhoon OCR API | แปลงภาพเป็นข้อความ OCR |
-| Typhoon Chat Completions API | จำแนกข้อความ OCR และดึงฟิลด์การโอนตาม prompt |
-| Google Sheets API v4 | เพิ่มแถวใน `Transactions` ผ่าน REST API |
-| Google Sheets OAuth 2.0 | ยืนยันตัวตนของการเชื่อมต่อ Google Sheets ที่ต้องกำหนดใน n8n |
+| LINE Messaging API | Receives events, downloads images, and sends reply or push messages |
+| n8n | Coordinates webhook handling, HTTP requests, conditions, loops, Code nodes, and Google Sheets connections |
+| Docker Compose | Runs n8n as a service with a persistent volume for n8n data |
+| Node.js / JavaScript | Validates HMAC signatures, transforms events, parses JSON, and tracks image groups with `Map`/`Set` |
+| Typhoon OCR API | Converts images to OCR text |
+| Typhoon Chat Completions API | Classifies OCR text and extracts transfer fields according to the prompt |
+| Google Sheets API v4 | Appends rows to `Transactions` through the REST API |
+| Google Sheets OAuth 2.0 | Authenticates the Google Sheets connection configured in n8n |
 
 ## 5. System Architecture
 
 ```mermaid
 flowchart LR
-    U[ผู้ใช้ LINE OA] -->|ส่งภาพ| L[LINE Messaging API]
-    L -->|Webhook: raw body + signature| N[n8n บน Docker]
-    N -->|ตรวจ HMAC-SHA256| V{ลายเซ็นถูกต้อง?}
-    V -->|ไม่ถูกต้อง| R[ปฏิเสธ request]
-    V -->|ถูกต้อง| E[แยก event และกลุ่มภาพ]
-    E -->|ดาวน์โหลดภาพ| L
+    U[LINE OA user] -->|Sends image| L[LINE Messaging API]
+    L -->|Webhook: raw body + signature| N[n8n on Docker]
+    N -->|Validate HMAC-SHA256| V{Valid signature?}
+    V -->|Invalid| R[Reject request]
+    V -->|Valid| E[Parse events and image groups]
+    E -->|Download image| L
     E --> O[Typhoon OCR]
     O --> T[Typhoon LLM: Structured JSON]
-    T --> D{เป็นสลิป?}
-    D -->|ใช่| G[ตรวจ message_id และบันทึก]
+    T --> D{Is it a slip?}
+    D -->|Yes| G[Check message_id and save]
     G --> S[(Google Sheets: Transactions)]
     G --> P[(Google Sheets: ProcessingLog)]
-    D -->|ไม่ใช่| P
-    G -->|สรุปสถานะชุดภาพ| N
-    N -->|ข้อความแจ้งผล| L
+    D -->|No| P
+    G -->|Summarize image batch status| N
+    N -->|Status message| L
     L --> U
 ```
 
 ## 6. Workflow
 
-1. LINE ส่ง event แบบ POST มายัง webhook `/line-events` โดย workflow เปิด `rawBody` ไว้
-2. Code node คำนวณ HMAC-SHA256 จาก raw body ด้วย `LINE_CHANNEL_SECRET` และเทียบกับ `X-Line-Signature` หากไม่ตรงจะตอบปฏิเสธ หากตรงจะตอบรับ webhook แล้วจึงประมวลผล event ต่อ
-3. Workflow แยกข้อมูล event เช่น `messageId`, `replyToken`, `userId` และข้อมูลชุดภาพ หากไม่มี event รูปภาพจะส่งข้อความต้อนรับ
-4. เมื่อมีภาพ ระบบส่งข้อความรับทราบจำนวนภาพ แล้ววนประมวลผลแต่ละภาพ โดยตรวจ `message_id` ใน `Transactions` ก่อนดาวน์โหลดเพื่อข้ามรายการที่พบแล้ว
-5. ระบบดาวน์โหลดภาพจาก LINE ส่ง binary ให้ Typhoon OCR จากนั้นส่งข้อความ OCR ไปยัง Typhoon Chat Completions พร้อม prompt สำหรับจำแนกสลิปและดึงฟิลด์
-6. Code node ใช้ `JSON.parse` แปลงคำตอบ และเติมเวลา, message ID และ metadata ของชุดภาพ คำตอบที่ `is_slip` เป็นจริงจะถูกเพิ่มเป็นแถวใน `Transactions` ผ่าน Google Sheets REST API; กรณีไม่ใช่สลิปจะถูกบันทึกเป็น `INVALID` ใน `ProcessingLog` และส่งข้อความขอภาพใหม่
-7. กรณีบันทึกสำเร็จจะเพิ่ม log เป็น `SAVED` เมื่อประมวลผลชุดภาพแล้ว workflow อ่าน log ของ `image_set_id` และใช้ `Map`/`Set` รวมจำนวนภาพที่ประมวลผลและบันทึก ก่อนส่งข้อความสรุป
+1. LINE sends a POST event to the `/line-events` webhook, with `rawBody` enabled in the workflow.
+2. A Code node calculates HMAC-SHA256 from the raw body using `LINE_CHANNEL_SECRET` and compares it with `X-Line-Signature`. A mismatch is rejected; a match is acknowledged before event processing continues.
+3. The workflow extracts event data such as `messageId`, `replyToken`, `userId`, and image batch information. If there are no image events, it sends a welcome message.
+4. When images are present, the system sends an acknowledgement with the image count and processes each image in a loop. It checks `message_id` in `Transactions` before downloading, skipping entries already found.
+5. The system downloads each image from LINE, sends the binary data to Typhoon OCR, and then sends the OCR text to Typhoon Chat Completions with a prompt to classify the slip and extract fields.
+6. A Code node uses `JSON.parse` to parse the response and adds the timestamp, message ID, and image batch metadata. Responses with `is_slip` set to true are appended to `Transactions` through the Google Sheets REST API. Non-slip cases are recorded as `INVALID` in `ProcessingLog`, and a message asks the sender to submit another image.
+7. Successful saves are logged as `SAVED`. After processing an image batch, the workflow reads the log entries for its `image_set_id`, uses `Map`/`Set` to aggregate the number of processed and saved images, and sends a summary message.
 
-การคืนค่าเป็น JSON ใน workflow ปัจจุบันใช้ prompt ระบุฟิลด์และ `JSON.parse`; ยังไม่มี JSON Schema validator หรือกฎตรวจ confidence ที่แยกเป็นขั้นตอน
+The current workflow relies on prompt-specified JSON fields and `JSON.parse`; it does not include a JSON Schema validator or a separate confidence validation rule.
 
 ## 7. Project Structure
 
 ```text
 .
-├── docker-compose.yml       # n8n service, environment และ persistent volume
-├── .env.example             # ตัวอย่างตัวแปรสำหรับตั้งค่า (ใช้ placeholder)
-├── .gitignore               # กฎยกเว้น environment, n8n data, logs และไฟล์อื่น
+├── docker-compose.yml       # n8n service, environment, and persistent volume
+├── .env.example             # Example configuration variables (placeholders)
+├── .gitignore               # Excludes environment files, n8n data, logs, and other files
 └── Flow/
-    └── slippy-v1.json       # Workflow สำหรับเผยแพร่ (inactive)
+    └── slippy-v1.json       # Published workflow (inactive)
 ```
 
-ไฟล์ `.env` ที่สร้างในเครื่องใช้เก็บค่าจริงและต้องไม่เผยแพร่ขึ้น repository
+The local `.env` file stores actual values and must not be published to the repository.
 
 ## 8. Installation & Setup
 
-### สิ่งที่ต้องเตรียม
+### Prerequisites
 
-- Docker และ Docker Compose
-- LINE OA ที่ตั้งค่า Messaging API และ webhook ได้
-- API key สำหรับ Typhoon OCR/LLM
-- Google Spreadsheet ที่มีแท็บและหัวคอลัมน์ตามหัวข้อ [Google Sheets Configuration](#10-google-sheets-configuration)
-- Google Sheets OAuth 2.0 credential ที่สร้างและกำหนดให้ node ใน n8n
+- Docker and Docker Compose
+- A LINE OA configured for the Messaging API and webhooks
+- API keys for Typhoon OCR/LLM
+- A Google Spreadsheet with tabs and column headers as described in [Google Sheets Configuration](#10-google-sheets-configuration)
+- Google Sheets OAuth 2.0 credentials created and assigned to the nodes in n8n
 
-### ขั้นตอน
+### Steps
 
-1. Clone repository แล้วสร้างไฟล์ตั้งค่าจากตัวอย่าง:
+1. Clone the repository and create a configuration file from the example:
 
    ```bash
    cp .env.example .env
    ```
 
-2. แทน placeholder ใน `.env` ด้วยค่าของ environment ของคุณ สร้าง `N8N_ENCRYPTION_KEY` แบบสุ่มและเก็บไฟล์นี้ไว้ในเครื่อง
-3. เริ่ม n8n:
+2. Replace the placeholders in `.env` with values for your environment. Generate a random `N8N_ENCRYPTION_KEY` and keep this file local.
+3. Start n8n:
 
    ```bash
    docker compose up -d
    ```
 
-4. เปิด `http://localhost:5678` สร้างบัญชี owner แล้ว import `Flow/slippy-v1.json`
-5. กำหนด Google Sheets OAuth 2.0 credential ให้กับ Google Sheets nodes และ HTTP Request node ที่เรียก Google Sheets API จากนั้นตรวจ Spreadsheet ID และชื่อแท็บ
-6. ตรวจค่า environment, การเชื่อมต่อ และข้อมูลทดสอบก่อนเปิดใช้งาน workflow; workflow ที่อยู่ใน repository เป็น inactive
-7. สำหรับรับ webhook จาก LINE ผ่านอินเทอร์เน็ต ให้กำหนด HTTPS reverse proxy ไปยัง n8n และตั้ง `WEBHOOK_URL`, `N8N_HOST` และ `N8N_PROTOCOL` ให้ตรงกับ URL ภายนอก อย่าเปิด n8n UI สู่สาธารณะโดยตรง
+4. Open `http://localhost:5678`, create an owner account, and import `Flow/slippy-v1.json`.
+5. Assign Google Sheets OAuth 2.0 credentials to the Google Sheets nodes and the HTTP Request node that calls the Google Sheets API. Then verify the Spreadsheet ID and tab names.
+6. Check the environment values, connections, and test data before activating the workflow; the workflow in this repository is inactive.
+7. To receive LINE webhooks over the internet, configure an HTTPS reverse proxy to n8n and set `WEBHOOK_URL`, `N8N_HOST`, and `N8N_PROTOCOL` to match the external URL. Do not expose the n8n UI directly to the public internet.
 
-ขั้นตอนนี้เป็นแนวทางตั้งต้น ไม่ใช่ผลยืนยันว่าระบบผ่าน runtime test หรือพร้อม production
+These steps are a starting guide, not evidence that the system has passed runtime testing or is production-ready.
 
 ## 9. Environment Variables
 
-ค่าด้านล่างอ้างอิงจาก `.env.example` และ `docker-compose.yml` ห้ามใส่ค่าจริงลง README หรือ commit ไฟล์ `.env`
+The values below are based on `.env.example` and `docker-compose.yml`. Do not put actual values in the README or commit the `.env` file.
 
-| ตัวแปร | หน้าที่ |
+| Variable | Purpose |
 |---|---|
-| `N8N_VERSION` | ระบุเวอร์ชัน image ของ n8n |
-| `N8N_ENCRYPTION_KEY` | ใช้เข้ารหัสข้อมูล credential ที่ n8n จัดเก็บ |
-| `N8N_HOST` | hostname ที่ n8n ใช้ประกาศตัวเอง |
-| `N8N_PORT` | พอร์ต n8n; Compose เปิดที่ `127.0.0.1` ตามค่าที่กำหนด |
-| `N8N_PROTOCOL` | protocol ที่ n8n ใช้ เช่น `http` ภายในเครื่อง หรือ `https` เมื่ออยู่หลัง proxy |
-| `WEBHOOK_URL` | base URL ที่ n8n ใช้สร้าง webhook URL |
-| `GENERIC_TIMEZONE` | timezone สำหรับ workflow ของ n8n |
-| `TZ` | timezone ของ container |
-| `N8N_CONCURRENCY_PRODUCTION_LIMIT` | จำกัดจำนวน production executions ที่ทำงานพร้อมกัน |
-| `LINE_CHANNEL_SECRET` | ใช้ตรวจ LINE webhook signature |
-| `LINE_CHANNEL_ACCESS_TOKEN` | ใช้เรียก LINE API เพื่อดาวน์โหลดภาพและส่งข้อความ |
-| `TYPHOON_API_KEY` | ใช้ยืนยันตัวตนกับ Typhoon OCR และ Chat Completions API |
-| `GOOGLE_SHEETS_SPREADSHEET_ID` | ระบุ spreadsheet เป้าหมายที่ workflow อ้างผ่าน `$env` |
+| `N8N_VERSION` | Specifies the n8n image version |
+| `N8N_ENCRYPTION_KEY` | Encrypts credential data stored by n8n |
+| `N8N_HOST` | Hostname that n8n uses to identify itself |
+| `N8N_PORT` | n8n port; Compose binds it to `127.0.0.1` using the configured value |
+| `N8N_PROTOCOL` | Protocol used by n8n, such as `http` locally or `https` behind a proxy |
+| `WEBHOOK_URL` | Base URL n8n uses to generate webhook URLs |
+| `GENERIC_TIMEZONE` | Timezone for n8n workflows |
+| `TZ` | Container timezone |
+| `N8N_CONCURRENCY_PRODUCTION_LIMIT` | Limits the number of concurrent production executions |
+| `LINE_CHANNEL_SECRET` | Validates LINE webhook signatures |
+| `LINE_CHANNEL_ACCESS_TOKEN` | Calls the LINE API to download images and send messages |
+| `TYPHOON_API_KEY` | Authenticates with the Typhoon OCR and Chat Completions APIs |
+| `GOOGLE_SHEETS_SPREADSHEET_ID` | Identifies the target spreadsheet referenced by the workflow through `$env` |
 
-Compose กำหนด `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` และ `NODE_FUNCTION_ALLOW_BUILTIN=crypto` ไว้เพื่อให้ Code nodes อ่าน environment variables และใช้ Node.js `crypto`; ควรจำกัดผู้ที่แก้ไข workflow และเข้าถึง n8n
+Compose sets `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` and `NODE_FUNCTION_ALLOW_BUILTIN=crypto` so Code nodes can read environment variables and use Node.js `crypto`. Access to n8n and permission to edit workflows should be restricted.
 
 ## 10. Google Sheets Configuration
 
-สร้างแท็บชื่อ `Transactions` และ `ProcessingLog` ให้ตรงตัวพิมพ์และชื่อที่ workflow อ้าง โดยตั้งหัวคอลัมน์ตามลำดับนี้
+Create tabs named `Transactions` and `ProcessingLog`, matching the capitalization and names referenced by the workflow. Set their column headers in the following order.
 
 ### `Transactions`
 
-| ลำดับ | คอลัมน์ |
+| Order | Column |
 |---:|---|
 | 1 | `received_at` |
 | 2 | `line_user_id` |
@@ -170,11 +170,11 @@ Compose กำหนด `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` และ `NODE_FUN
 | 17 | `image_index` |
 | 18 | `image_total` |
 
-Workflow ใช้ `message_id` เป็น lookup key ก่อน append เพื่อช่วยข้าม event ที่เคยบันทึกแล้ว การ append รายการใช้ Google Sheets REST API v4 และเลือก OAuth credential type `googleSheetsOAuth2Api`; credential instance ไม่ได้ฝังในไฟล์ที่เผยแพร่ จึงต้องกำหนดใหม่ใน n8n
+The workflow uses `message_id` as a lookup key before appending, helping it skip events already recorded. Rows are appended through Google Sheets REST API v4 using the `googleSheetsOAuth2Api` OAuth credential type. Credential instances are not embedded in the published file and must be configured again in n8n.
 
 ### `ProcessingLog`
 
-| ลำดับ | คอลัมน์ |
+| Order | Column |
 |---:|---|
 | 1 | `logged_at` |
 | 2 | `message_id` |
@@ -186,64 +186,64 @@ Workflow ใช้ `message_id` เป็น lookup key ก่อน append เ�
 | 8 | `image_index` |
 | 9 | `image_total` |
 
-Workflow ปัจจุบันใช้ log นี้สรุปสถานะชุดภาพ และบันทึกผล `SAVED` หรือ `INVALID` ยังไม่มี node สำหรับแท็บ `ReviewQueue` ในไฟล์นี้
+The current workflow uses this log to summarize image batch status and records `SAVED` or `INVALID` results. The published file does not contain a node for a `ReviewQueue` tab.
 
 ## 11. Security & Data Privacy
 
-- ตรวจ signature จาก raw request body ด้วย HMAC-SHA256 ก่อนประมวลผล event และใช้ `timingSafeEqual` เปรียบเทียบลายเซ็น
-- เก็บ API keys, LINE tokens, channel secret และ Spreadsheet ID ใน environment; ตั้ง Google OAuth credential แยกใน n8n และอย่าเผยแพร่ `.env`
-- ใช้ `N8N_ENCRYPTION_KEY` และ persistent Docker volume สำหรับข้อมูล n8n; `.gitignore` มีกฎ ignore `.env`, n8n data, logs และไฟล์ต้นฉบับที่ระบุไว้
-- Compose bind พอร์ต n8n ไว้ที่ loopback (`127.0.0.1`) โดยค่าเริ่มต้น; ใช้ HTTPS reverse proxy สำหรับ webhook ภายนอก และไม่เปิด n8n UI ต่อสาธารณะโดยตรง
-- Google Sheets เก็บ `line_user_id`, `message_id` และข้อมูลที่อ่านได้จากสลิป จึงควรจำกัดสิทธิ์เข้าถึง spreadsheet และกำหนดระยะเวลาเก็บ/ลบข้อมูลก่อนใช้งานจริง
-- ไม่ควรใช้ผล OCR/LLM เพื่อยืนยันการชำระเงินโดยไม่มีการตรวจสอบจากระบบหรือหลักฐานอื่น
+- Validates the signature from the raw request body using HMAC-SHA256 and compares signatures with `timingSafeEqual` before processing events.
+- Stores API keys, LINE tokens, the channel secret, and Spreadsheet ID in the environment; configure Google OAuth credentials separately in n8n and do not publish `.env`.
+- Uses `N8N_ENCRYPTION_KEY` and a persistent Docker volume for n8n data. `.gitignore` excludes `.env`, n8n data, logs, and the specified source files.
+- Compose binds the n8n port to loopback (`127.0.0.1`) by default. Use an HTTPS reverse proxy for external webhooks, and do not expose the n8n UI directly to the public internet.
+- Google Sheets stores `line_user_id`, `message_id`, and information extracted from slips. Restrict spreadsheet access and define data retention/deletion periods before real use.
+- Do not use OCR/LLM output to confirm payment without verification from another system or source of evidence.
 
-การตั้งค่าควบคุมอายุเก็บภาพ/ข้อมูล, การลบข้อมูลอัตโนมัติ และนโยบาย retention ยังไม่ปรากฏใน workflow ปัจจุบัน
+The current workflow does not show controls for image/data retention periods, automated deletion, or a retention policy.
 
 ## 12. Technical Challenges & Solutions
 
-| ความท้าทาย | แนวทางที่ใช้ | เหตุผลและขอบเขต |
+| Challenge | Approach | Rationale and scope |
 |---|---|---|
-| ตรวจว่า webhook มาจาก LINE | ใช้ raw body คำนวณ HMAC-SHA256 แล้วเทียบ `X-Line-Signature` แบบ constant-time | ป้องกันการยอมรับ payload ที่ไม่ได้ลงลายเซ็นด้วย channel secret; ต้องรักษา raw body ให้ตรงกับ bytes ที่ LINE ส่ง |
-| อ่านข้อมูลจากภาพที่รูปแบบหลากหลาย | แยก OCR ออกจากการจำแนก/ดึงข้อมูล โดยส่งข้อความ OCR ต่อให้ LLM คืน JSON | ทำให้ขั้นตอนอ่านตัวอักษรและขั้นตอนตีความแยกกัน และสั่งให้คืน `null` เมื่อข้อมูลไม่ชัด; ยังต้องทดสอบกับภาพจริงหลากหลายแบบ |
-| ป้องกัน event ซ้ำ | lookup `message_id` ใน `Transactions` ก่อนดาวน์โหลดและบันทึก | ใช้รหัสข้อความจาก LINE เป็นตัวอ้างอิงเดิม; การ lookup แล้ว append ยังไม่ใช่ atomic transaction หากมี execution พร้อมกัน |
-| ติดตามภาพที่ส่งมาเป็นชุด | ใช้ `image_set_id` จัดกลุ่ม และ `Map`/`Set` เก็บ index ที่ประมวลผล/บันทึกแล้ว | ช่วยนับสถานะไม่ซ้ำและสร้างข้อความสรุปของกลุ่ม; ผลลัพธ์ขึ้นกับ event metadata และ log ที่มีอยู่ |
-| ลดการผูก workflow กับ spreadsheet เฉพาะ | อ่าน Spreadsheet ID จาก `$env.GOOGLE_SHEETS_SPREADSHEET_ID` และอ้างชื่อแท็บ | ทำให้แยกค่าตั้งค่าระหว่าง environment ได้; ต้องกำหนด OAuth credential ใน n8n เอง |
-| เชื่อม service ที่ใช้การยืนยันตัวตนต่างกัน | ใช้ environment สำหรับ LINE/Typhoon และ OAuth 2.0 credential สำหรับ Google Sheets | แยก secret ออกจาก workflow export และให้ n8n จัดการ OAuth; repository ไม่มี credential สำหรับทดสอบ |
+| Verify that a webhook came from LINE | Calculate HMAC-SHA256 from the raw body and compare it with `X-Line-Signature` using a constant-time comparison | Helps prevent acceptance of payloads not signed with the channel secret; the raw body must preserve the exact bytes sent by LINE |
+| Extract data from images with varying layouts | Separate OCR from classification/data extraction by passing OCR text to an LLM for JSON output | Keeps text recognition and interpretation as distinct steps and instructs the model to return `null` when information is unclear; real images in a range of formats still need testing |
+| Prevent duplicate events | Look up `message_id` in `Transactions` before downloading and saving | Reuses LINE's message identifier; lookup followed by append is not an atomic transaction when executions run concurrently |
+| Track images submitted as a batch | Group by `image_set_id` and use `Map`/`Set` to track processed/saved indexes | Supports deduplicated counting and a batch summary message; results depend on event metadata and available logs |
+| Reduce coupling to a specific spreadsheet | Read the Spreadsheet ID from `$env.GOOGLE_SHEETS_SPREADSHEET_ID` and reference tab names | Allows configuration values to differ by environment; the OAuth credential must still be configured in n8n |
+| Connect services with different authentication methods | Use environment variables for LINE/Typhoon and OAuth 2.0 credentials for Google Sheets | Separates secrets from the workflow export and lets n8n manage OAuth; the repository does not include credentials for testing |
 
 ## 13. Current Limitations
 
-- Workflow เป็น inactive และยังไม่มีหลักฐานการทดสอบ runtime แบบ end-to-end
-- การ parse ใช้ `JSON.parse` แต่ยังไม่มี schema validation หรือการจัดการ response รูปแบบผิดที่ครอบคลุม
-- prompt ขอ `is_slip`, จำนวนเงิน, สกุลเงิน, วันเวลา, ผู้ส่ง/ผู้รับ, ธนาคาร และ reference ID แต่ workflow ยังไม่มี confidence threshold หรือเส้นทาง manual review; คอลัมน์ `confidence`, `status`, `review_note` และ `image_ref` ถูกส่งเป็นค่าว่างเมื่อไม่มีข้อมูล
-- ไม่มีแท็บหรือ node สำหรับ `ReviewQueue` ใน workflow ที่เผยแพร่
-- duplicate check เป็น lookup ก่อน append ไม่ได้ป้องกัน race condition ระหว่าง executions ที่เกิดพร้อมกัน
-- การอ่านชุดภาพจาก `ProcessingLog` และการสรุปสถานะยังต้องทดสอบกับกรณี event ซ้ำ ภาพไม่ครบ และผลลัพธ์หลายแบบ
-- แม้ workflow เรียก LINE reply/push และ Google Sheets API แต่ยังต้องตั้ง credential และทดสอบกับบัญชีจริงใน environment ที่ควบคุมได้
-- ระบบอ่านและจำแนกภาพ ไม่ได้ตรวจยอดเงินจริงจากธนาคารหรือยืนยันเงินเข้าบัญชี
-- ยังไม่มีมาตรการ retention/deletion สำหรับภาพและข้อมูลส่วนบุคคลใน workflow
+- The workflow is inactive and there is no evidence of end-to-end runtime testing.
+- Parsing uses `JSON.parse`, but there is no schema validation or comprehensive handling for malformed response formats.
+- The prompt requests `is_slip`, amount, currency, date/time, sender/receiver, bank, and reference ID, but the workflow has no confidence threshold or manual review path; the `confidence`, `status`, `review_note`, and `image_ref` columns are left empty when values are unavailable.
+- The published workflow has no `ReviewQueue` tab or node.
+- The duplicate check is a lookup before append and does not prevent race conditions between concurrent executions.
+- Reading image batches from `ProcessingLog` and summarizing their status still needs testing with duplicate events, missing images, and varied outcomes.
+- Although the workflow calls the LINE reply/push and Google Sheets APIs, credentials still need to be configured and tested with real accounts in a controlled environment.
+- The system reads and classifies images; it does not check actual balances with a bank or confirm that funds have reached an account.
+- The workflow has no retention or deletion controls for images and personal data.
 
 ## 14. Future Improvements
 
-- เพิ่ม JSON Schema validation, timeout/retry และเส้นทางจัดการ API/parse errors
-- เพิ่ม confidence/required-field rules และคิว `ReviewQueue` สำหรับข้อมูลไม่ครบหรืออ่านไม่ชัด
-- ทำ duplicate protection ให้ atomic หรือใช้ datastore ที่รองรับ unique key และ concurrency
-- เพิ่ม tests สำหรับ signature ถูก/ผิด, JSON ผิดรูปแบบ, duplicate events, หลายภาพ และการเรียก API ล้มเหลว
-- เพิ่มการเก็บ/ลบภาพตาม retention policy และลดข้อมูลส่วนบุคคลใน logs
-- เพิ่ม monitoring, alerting, backup และเอกสารการ deploy ผ่าน HTTPS reverse proxy
-- ประเมินการตรวจสอบผลการโอนจากแหล่งข้อมูลที่เชื่อถือได้ หากมีความจำเป็นและได้รับอนุญาต โดยไม่ถือผล OCR เป็นหลักฐาน
+- Add JSON Schema validation, timeouts/retries, and paths for API/parse errors.
+- Add confidence/required-field rules and a `ReviewQueue` for incomplete or unclear data.
+- Make duplicate protection atomic or use a datastore that supports unique keys and concurrency.
+- Add tests for valid/invalid signatures, malformed JSON, duplicate events, multiple images, and API failures.
+- Apply a retention policy for storing/deleting images and reduce personal data in logs.
+- Add monitoring, alerting, backups, and deployment documentation for an HTTPS reverse proxy.
+- Evaluate transfer verification from a trusted source if needed and authorized, without treating OCR output as evidence.
 
 ## 15. Demo & Screenshots
 
-พื้นที่สำหรับเพิ่มสื่อสาธิตภายหลัง โดยใช้ข้อมูลจำลองหรือปกปิดข้อมูลส่วนบุคคลก่อนเผยแพร่
+Space for adding demo materials later. Use mock data or redact personal information before publishing.
 
-### Workflow ใน n8n
+### n8n Workflow
 
-<!-- เพิ่มภาพ workflow เช่น: ![Slippy V.1 workflow](docs/images/workflow-overview.png) -->
+<!-- Add a workflow image, e.g.: ![Slippy V.1 workflow](docs/images/workflow-overview.png) -->
 
-### ตัวอย่างการส่งภาพและผลตอบกลับ
+### Example Image Submission and Response
 
-<!-- เพิ่มภาพหน้าจอที่ลบ LINE user ID, QR code, reference ID และข้อมูลธุรกรรมจริงแล้ว -->
+<!-- Add screenshots after removing LINE user IDs, QR codes, reference IDs, and real transaction data. -->
 
-### วิดีโอสาธิต
+### Demo Video
 
-<!-- เพิ่มลิงก์วิดีโอสาธิต เมื่อมีการบันทึกและตรวจสอบข้อมูลในวิดีโอแล้ว -->
+<!-- Add a demo video link after recording and reviewing the information shown in the video. -->
