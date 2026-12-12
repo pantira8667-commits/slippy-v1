@@ -1,0 +1,24 @@
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Original private workflow
+/Flow/Slippy V.1 (1).json
+
+# n8n data
+n8n_data/
+.n8n/
+*.sqlite
+*.sqlite-*
+
+# Dependencies
+node_modules/
+
+# Logs
+*.log
+
+# macOS
+.DS_Store
+

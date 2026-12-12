@@ -1,0 +1,51 @@
+
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:-2.6.4}
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+
+    environment:
+      # n8n Configuration
+      - N8N_HOST=${N8N_HOST:-localhost}
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=${N8N_PROTOCOL:-http}
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?Set N8N_ENCRYPTION_KEY in .env}
+
+      # Webhook
+      - WEBHOOK_URL=${WEBHOOK_URL:-http://localhost:5678/}
+
+      # Execution
+      - N8N_CONCURRENCY_PRODUCTION_LIMIT=${N8N_CONCURRENCY_PRODUCTION_LIMIT:--1}
+
+      # Timezone
+      - GENERIC_TIMEZONE=${GENERIC_TIMEZONE:-Asia/Bangkok}
+      - TZ=${TZ:-Asia/Bangkok}
+
+      # LINE Messaging API
+      - LINE_CHANNEL_SECRET=${LINE_CHANNEL_SECRET:?Set LINE_CHANNEL_SECRET in .env}
+      - LINE_CHANNEL_ACCESS_TOKEN=${LINE_CHANNEL_ACCESS_TOKEN:?Set LINE_CHANNEL_ACCESS_TOKEN in .env}
+
+      # Typhoon AI
+      - TYPHOON_API_KEY=${TYPHOON_API_KEY:?Set TYPHOON_API_KEY in .env}
+
+      # Google Sheets
+      - GOOGLE_SHEETS_SPREADSHEET_ID=${GOOGLE_SHEETS_SPREADSHEET_ID:?Set GOOGLE_SHEETS_SPREADSHEET_ID in .env}
+
+      # Workflow Runtime
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - NODE_FUNCTION_ALLOW_BUILTIN=crypto
+
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:5678/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  n8n_data:
